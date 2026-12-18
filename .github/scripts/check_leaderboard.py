@@ -1,5 +1,6 @@
 """Check the published leaderboard markup without executing or modifying the site."""
 
+import argparse
 import os
 import re
 from dataclasses import dataclass, field
@@ -7,6 +8,8 @@ from datetime import datetime
 from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
+
+from leaderboard_format import check_assets, check_format, read_base
 
 # Three different tables share id="ex-table". Use column headings to distinguish them.
 EX = ("", "Model", "Code", "Size", "Oracle Knowledge")
@@ -32,6 +35,8 @@ class Element:
     bold: bool = False
     date: str = ""
     iso: str = ""
+    tags: list = field(default_factory=list)
+    dev_label: str = ""
 
     @property
     def classes(self):
@@ -78,6 +83,9 @@ class Tables(HTMLParser):
             self.row.children.append(self.cell)
             self.skip = None
         cell = self.cell
+        # Capture nested styling before skipping date and Dev badge text.
+        owner = self.table if self.row is None else self.row if cell is None else cell
+        owner.tags.append((line, tag, attrs))
         if cell is None or self.skip:
             return
         classes = (attrs.get("class") or "").split()
@@ -97,6 +105,8 @@ class Tables(HTMLParser):
                 self.cell.children.append(data)
             elif self.reading_date:
                 self.cell.date += data
+            elif self.skip == "span":
+                self.cell.dev_label += data
 
     def handle_endtag(self, tag):
         if tag == self.skip:
@@ -215,12 +225,18 @@ def check_table(name, headings, rows, errors):
     return rank
 
 
-def check(html):
+def parse(html):
     parser = Tables()
     parser.feed(html)
     parser.close()
-    counts, errors = {}, []
-    for table in parser.tables:
+    return parser.tables
+
+
+def check(html, base_html=""):
+    tables = parse(html)
+    errors = check_format(tables, parse(base_html), BOARDS)
+    counts = {}
+    for table in tables:
         if not table.children:
             continue
         header, *rows = table.children
@@ -244,7 +260,13 @@ def check(html):
 
 
 if __name__ == "__main__":
-    counts, errors = check(Path("index.html").read_text(encoding="utf-8"))
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--base", default="HEAD", help="Git revision to compare formatting against")
+    base = cli.parse_args().base
+    html = Path("index.html").read_text(encoding="utf-8")
+    original = read_base(base, "index.html")
+    counts, errors = check(html, original)
+    errors.extend(check_assets(base, original, html))
     for line, message in errors:
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(f"::error file=index.html,line={line}::{message}")

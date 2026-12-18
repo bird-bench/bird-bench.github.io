@@ -18,7 +18,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2  # First parent is the PR base on pull_request merge refs.
       - name: Check leaderboard entries
-        run: python3 .github/scripts/check_leaderboard.py
+        run: python3 .github/scripts/check_leaderboard.py --base HEAD^1
       - name: Test the checker
         run: python3 -m unittest discover -s .github/scripts
